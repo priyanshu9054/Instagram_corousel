@@ -121,6 +121,19 @@ def rebuild_from_instagram(cl, limit: int = 100) -> list[dict]:
             }
         records.append(record)
 
+    # Keep locally-logged posts the API didn't hand back. A just-published post can
+    # take a while to show up in user_medias, and anything older than `limit` falls
+    # outside the window entirely — replacing the log wholesale would drop those
+    # records, and with them the only copy of their quote (the API cannot recover a
+    # quote at all). Losing that would also silently un-deduplicate the quote picker.
+    returned = {str(media.pk) for media in medias}
+    local_only = [r for r in load_log() if str(r.get("media_pk")) not in returned]
+    if local_only:
+        codes = ", ".join(r.get("media_code") or "?" for r in local_only)
+        print(f"Kept {len(local_only)} locally-logged post(s) absent from the API: {codes}")
+    records.extend(local_only)
+    records.sort(key=lambda r: r.get("posted_at") or "")
+
     save_log(records)
     return records
 
