@@ -268,6 +268,17 @@ def diagnostics(x_api_key: str | None = Header(default=None)):
     )
     info["session_file_present"] = ig_client.SESSION_FILE.exists()
 
+    # Which instagrapi the running image actually built. The login path depends on
+    # the version (<3.2.22 reads the password encryption key from an endpoint
+    # Instagram now 404s), and "requirements.txt says X" and "the live container
+    # runs X" diverge whenever a build is cached or a redeploy hasn't happened yet.
+    try:
+        import instagrapi
+
+        info["instagrapi_version"] = instagrapi.__version__
+    except Exception as e:
+        info["instagrapi_version_error"] = str(e)
+
     return info
 
 
