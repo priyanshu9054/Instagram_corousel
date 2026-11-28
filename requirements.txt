@@ -3,7 +3,11 @@ python-dotenv
 openai
 Pillow
 imageio_ffmpeg
-instagrapi>=3.0.14
+# 3.2.22+ is required, not just preferred: older versions fetch the password
+# encryption key from /api/v1/qe/sync/, which Instagram now 404s, so any login
+# that is not a straight session reuse dies on `int(None)`. 3.2.22 reads the key
+# from launcher/sync/ instead.
+instagrapi>=3.2.22
 fastapi
 uvicorn[standard]
 
