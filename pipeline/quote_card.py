@@ -37,14 +37,51 @@ def _save_shuffle_state(state: dict) -> None:
     SHUFFLE_STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
 
 
-def pick_quote(preferred_author: str | None = None) -> dict:
+def _already_posted_quotes() -> set[str]:
+    """
+    Quotes the account has actually published, read back from the content log (which
+    a pipeline run hydrates from the Instagram API before anything reads it).
+
+    Only covers posts logged by a real run: content_log.rebuild_from_instagram can
+    recover a post's id, date, type and metrics from the API, but not its quote — the
+    quote is rendered into the image and never written to the caption, so a post
+    recovered from the API alone comes back with quote=None and cannot be excluded
+    here. Dedupe is therefore exact going forward and blind to history predating the
+    log.
+    """
+    from pipeline import content_log  # local import: content_log imports paths only
+
+    return {r["quote"] for r in content_log.load_log() if r.get("quote")}
+
+
+def pick_quote(
+    preferred_author: str | None = None,
+    force_quote: str | None = None,
+    exclude_posted: bool = True,
+) -> dict:
     """
     Shuffle-bag picker: every quote in scope (a specific philosopher's pool, or the
     whole set) gets used exactly once before any of them repeat, instead of picking
     with replacement (which could hand back the same quote 2-3 times before ever
     reaching the others). The bag reshuffles and refills only once fully emptied.
+
+    With exclude_posted, anything already published (per the content log) is dropped
+    from the bag too, so a wiped-and-rebuilt shuffle state can't re-serve a quote the
+    account has already run. If that leaves nothing unposted, the full scope comes
+    back rather than failing — at that point every quote in scope is a repeat and the
+    shuffle bag is the best available ordering.
+
+    force_quote overrides the pick entirely (exact text match), for posting a specific
+    line on demand.
     """
     quotes = _load_quotes()
+
+    if force_quote:
+        for q in quotes:
+            if q["quote"] == force_quote:
+                return q
+        raise ValueError(f"force_quote not found in {QUOTES_FILE.name}: {force_quote!r}")
+
     if preferred_author:
         by_author = [q for q in quotes if q["author"] == preferred_author]
         quotes = by_author or quotes
@@ -53,11 +90,23 @@ def pick_quote(preferred_author: str | None = None) -> dict:
     all_texts = [q["quote"] for q in quotes]
     by_text = {q["quote"]: q for q in quotes}
 
+    posted = _already_posted_quotes() if exclude_posted else set()
+    unposted_texts = [t for t in all_texts if t not in posted]
+    if not unposted_texts:
+        print(
+            f"Every quote for '{scope_key}' has been posted before — reusing the "
+            "oldest-cycle ordering."
+        )
+        unposted_texts = all_texts
+        posted = set()
+
     state = _load_shuffle_state()
-    remaining = [t for t in state.get(scope_key, []) if t in by_text]
+    remaining = [
+        t for t in state.get(scope_key, []) if t in by_text and t not in posted
+    ]
 
     if not remaining:
-        remaining = all_texts.copy()
+        remaining = unposted_texts.copy()
         random.shuffle(remaining)
         # Avoid the bag's own first pick matching the very last thing this scope
         # handed out right before refilling (the seam between two cycles).
@@ -167,9 +216,13 @@ def render_card(quote: str, author: str, portrait_file: str, output_path: Path) 
     return output_path
 
 
-def generate(output_path: Path, preferred_author: str | None = None) -> dict:
+def generate(
+    output_path: Path,
+    preferred_author: str | None = None,
+    force_quote: str | None = None,
+) -> dict:
     """Pick a quote and render its card in one step. Returns the chosen quote metadata."""
-    chosen = pick_quote(preferred_author=preferred_author)
+    chosen = pick_quote(preferred_author=preferred_author, force_quote=force_quote)
     render_card(chosen["quote"], chosen["author"], chosen["portrait"], output_path)
     return chosen
 

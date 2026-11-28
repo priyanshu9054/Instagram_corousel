@@ -228,7 +228,11 @@ def render_cta_slide(handle: str, benefit: str, portrait_file: str, slide_num: i
     return output_path
 
 
-def generate(output_dir: Path, preferred_author: str | None = None) -> dict:
+def generate(
+    output_dir: Path,
+    preferred_author: str | None = None,
+    force_quote: str | None = None,
+) -> dict:
     """
     Build a 7-slide growth-funnel carousel:
     1 Hook (curiosity gap) -> 2 Reveal (quote+author) -> 3 Unpack -> 4 Relate ->
@@ -238,7 +242,7 @@ def generate(output_dir: Path, preferred_author: str | None = None) -> dict:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    chosen = quote_card.pick_quote(preferred_author=preferred_author)
+    chosen = quote_card.pick_quote(preferred_author=preferred_author, force_quote=force_quote)
     quote, author, portrait = chosen["quote"], chosen["author"], chosen["portrait"]
     copy = _generate_slide_copy(quote, author)
     handle = getenv_clean("INSTAGRAM_USERNAME", "")

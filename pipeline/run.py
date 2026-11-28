@@ -37,8 +37,10 @@ def _track_label(track: Optional[dict]) -> Optional[str]:
     return f"{track.get('title')} — {track.get('display_artist')}"
 
 
-def _build_reel(preferred_author: Optional[str], cl) -> dict:
-    quote_meta = quote_card.generate(IMAGE_PATH, preferred_author=preferred_author)
+def _build_reel(preferred_author: Optional[str], cl, force_quote: Optional[str] = None) -> dict:
+    quote_meta = quote_card.generate(
+        IMAGE_PATH, preferred_author=preferred_author, force_quote=force_quote
+    )
     quote, author = quote_meta["quote"], quote_meta["author"]
     print(f"Quote: \"{quote}\" — {author}")
 
@@ -77,8 +79,10 @@ def _build_reel(preferred_author: Optional[str], cl) -> dict:
     }
 
 
-def _build_carousel(preferred_author: Optional[str]) -> dict:
-    result = carousel_card.generate(CAROUSEL_DIR, preferred_author=preferred_author)
+def _build_carousel(preferred_author: Optional[str], force_quote: Optional[str] = None) -> dict:
+    result = carousel_card.generate(
+        CAROUSEL_DIR, preferred_author=preferred_author, force_quote=force_quote
+    )
     print(f"Quote: \"{result['quote']}\" — {result['author']}")
     print(f"Hook: {result['copy']['hook']}")
     print(f"Shareable takeaway: {result['copy']['shareable']}")
@@ -91,7 +95,11 @@ def _build_carousel(preferred_author: Optional[str]) -> dict:
     }
 
 
-def run_pipeline(dry_run: bool = False, content_type: Optional[str] = None) -> dict:
+def run_pipeline(
+    dry_run: bool = False,
+    content_type: Optional[str] = None,
+    quote: Optional[str] = None,
+) -> dict:
     """
     One end-to-end pass, guided by the growth strategy (pipeline/strategy.py):
     pick a content type (reel or carousel) and a philosopher, weighted by which have
@@ -126,9 +134,9 @@ def run_pipeline(dry_run: bool = False, content_type: Optional[str] = None) -> d
     print(f"Strategy picked: content_type={chosen_type}, author={chosen_author}")
 
     if chosen_type == "carousel":
-        built = _build_carousel(chosen_author)
+        built = _build_carousel(chosen_author, force_quote=quote)
     else:
-        built = _build_reel(chosen_author, cl)
+        built = _build_reel(chosen_author, cl, force_quote=quote)
 
     caption = caption_gen.generate_caption(built["quote"], built["author"])
     CAPTION_PATH.write_text(caption, encoding="utf-8")
@@ -164,7 +172,10 @@ def run_pipeline(dry_run: bool = False, content_type: Optional[str] = None) -> d
 if __name__ == "__main__":
     dry_run = "--dry-run" in sys.argv
     forced_type = "carousel" if "--carousel" in sys.argv else ("reel" if "--reel" in sys.argv else None)
-    result = run_pipeline(dry_run=dry_run, content_type=forced_type)
+    forced_quote = None
+    if "--quote" in sys.argv:
+        forced_quote = sys.argv[sys.argv.index("--quote") + 1]
+    result = run_pipeline(dry_run=dry_run, content_type=forced_type, quote=forced_quote)
     if dry_run:
         print(f"\n✅ Dry run complete: {result['media_path']}")
     else:
