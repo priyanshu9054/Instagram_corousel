@@ -42,6 +42,57 @@ def update_metrics(media_pk: str, metrics: dict) -> None:
     save_log(records)
 
 
+def merge_incoming(records: list[dict]) -> dict:
+    """
+    Fold an externally-supplied log into this one, keyed by media_pk.
+
+    This is the recovery path for the one field nothing else can rebuild. A post's
+    quote is rendered into the image and never written to the caption, so it exists
+    only in the log written by the run that published it — and a post published from
+    a developer's machine leaves no trace of its quote in the deployment's log, which
+    is what the quote dedupe reads. Shipping that log over is the only way the
+    deployment learns those quotes.
+
+    Merge, never replace: an unknown post is added, and a known one only has its
+    empty fields filled in. A record already holding a value keeps it, so a stale
+    upload cannot overwrite fresher metrics or clobber a quote with None.
+    """
+    existing = load_log()
+    keyed = {str(r["media_pk"]): r for r in existing if r.get("media_pk")}
+    # Records with no media_pk can't be matched up; keep them as-is rather than
+    # dropping them on the floor.
+    unkeyed = [r for r in existing if not r.get("media_pk")]
+
+    added, updated, skipped, fields_filled = 0, 0, 0, 0
+    for incoming in records:
+        pk = str(incoming.get("media_pk") or "")
+        if not pk:
+            skipped += 1
+            continue
+        current = keyed.get(pk)
+        if current is None:
+            keyed[pk] = incoming
+            added += 1
+            continue
+        fill = {k: v for k, v in incoming.items() if v is not None and current.get(k) is None}
+        if fill:
+            current.update(fill)
+            fields_filled += len(fill)
+            updated += 1
+
+    merged = sorted(keyed.values(), key=lambda r: r.get("posted_at") or "") + unkeyed
+    save_log(merged)
+    return {
+        "received": len(records),
+        "added": added,
+        "updated": updated,
+        "fields_filled": fields_filled,
+        "skipped_no_media_pk": skipped,
+        "total": len(merged),
+        "quotes_known": sum(1 for r in merged if r.get("quote")),
+    }
+
+
 def _match_author(caption: str, known_authors: list[str]) -> str | None:
     """
     Best-effort author recovery from a published caption. Captions are LLM-written and

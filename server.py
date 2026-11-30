@@ -46,6 +46,12 @@ has to be established somewhere interactive and handed over. Set INSTAGRAM_SESSI
 Content log / strategy. Rebuilt from the account's real posts — a pipeline run does
 this automatically when the log is empty, or force it:
     curl -X POST http://localhost:8000/state/rebuild -H "x-api-key: $API_TRIGGER_KEY"
+
+A rebuild cannot recover the quotes, though (they live in the image, not the caption),
+and the quote dedupe reads them. So a post published from somewhere else — a laptop
+run — has to hand its log over, or this deployment may repeat that quote:
+    curl -X POST http://localhost:8000/content-log/upload -H "x-api-key: $API_TRIGGER_KEY" \
+      -H "Content-Type: application/json" -d @assets/content_log.json
 """
 import base64
 import json
@@ -140,6 +146,38 @@ def upload_session(session: dict = Body(...), x_api_key: str | None = Header(def
     ig_client.SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
     ig_client.SESSION_FILE.write_text(json.dumps(session), encoding="utf-8")
     return {"status": "ok", "path": str(ig_client.SESSION_FILE), "bytes_written": len(json.dumps(session))}
+
+
+@app.post("/content-log/upload")
+def upload_content_log(
+    payload: list | dict = Body(...),
+    x_api_key: str | None = Header(default=None),
+):
+    """
+    Seed this deployment's content log from one kept elsewhere — the counterpart to
+    /session/upload, and the only way a quote posted from another machine reaches the
+    dedupe here.
+
+    /state/rebuild recovers a post's id, date, type and metrics from the Instagram API,
+    but never its quote: the quote is rendered into the image, so the API has no copy.
+    A post published from a laptop is therefore a post this deployment could repeat.
+
+    Takes a bare list of records or {"records": [...]}, and merges rather than
+    replaces (see content_log.merge_incoming), so an older upload can't undo newer
+    state here:
+        curl -X POST http://localhost:8000/content-log/upload -H "x-api-key: $API_TRIGGER_KEY" \
+          -H "Content-Type: application/json" -d @assets/content_log.json
+    """
+    _check_key(x_api_key)
+    records = payload.get("records") if isinstance(payload, dict) else payload
+    if not isinstance(records, list):
+        raise HTTPException(
+            status_code=400,
+            detail="body must be a list of log records, or an object with a 'records' list",
+        )
+    if not all(isinstance(r, dict) for r in records):
+        raise HTTPException(status_code=400, detail="every log record must be an object")
+    return {"status": "ok", **content_log.merge_incoming(records)}
 
 
 @app.get("/session/status")
